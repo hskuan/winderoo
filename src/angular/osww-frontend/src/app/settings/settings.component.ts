@@ -55,7 +55,7 @@ export class SettingsComponent implements OnInit, AfterViewChecked {
   // populated by ngOnInit
   rtc_minutes: SelectInterface[] = [];
 
-  wifiSignalIcon = ''
+  wifiSignalIcon = '';
 
   upload = {
     activityState: '',
@@ -71,7 +71,7 @@ export class SettingsComponent implements OnInit, AfterViewChecked {
     screenSleep: false,
     customWindDuration: 0,
     customWindPauseDuration: 0,
-    customDurationInSecondsToCompleteOneRevolution: 0,
+    customRevolutionDuration: 0
   }
 
   selectedHour: any;
@@ -143,7 +143,7 @@ export class SettingsComponent implements OnInit, AfterViewChecked {
       this.upload.screenSleep = data.screenSleep;
       this.screenEquipped = data.screenEquipped;
       this.winderooInternalRTC = data.currentTimeEpoch;
-      this.upload.customDurationInSecondsToCompleteOneRevolution = data.customDurationInSecondsToCompleteOneRevolution;
+      this.upload.customRevolutionDuration = data.customRevolutionDuration;
 
       if (data.customWindDuration) {
         this.upload.customWindDuration = data.customWindDuration;
@@ -194,9 +194,9 @@ export class SettingsComponent implements OnInit, AfterViewChecked {
     this.estimateDuration(this.upload.rpd);
   }
 
-  setcustomDurationInSecondsToCompleteOneRevolution(event: any): void {
+  setcustomRevolutionDuration(event: any): void {
     const customSingleRotationTime = event.value;
-    this.upload.customDurationInSecondsToCompleteOneRevolution = customSingleRotationTime;
+    this.upload.customRevolutionDuration = customSingleRotationTime;
   }
 
   convertSecondsToHumanReadable(seconds: number): { minutes: number, seconds: number } {
@@ -291,7 +291,7 @@ export class SettingsComponent implements OnInit, AfterViewChecked {
       screenSleep: this.upload.screenSleep,
       customWindDuration: this.upload.customWindDuration,
       customWindPauseDuration: this.upload.customWindPauseDuration,
-      customDurationInSecondsToCompleteOneRevolution: this.upload.customDurationInSecondsToCompleteOneRevolution,
+      customRevolutionDuration: this.upload.customRevolutionDuration,
       rtcSelectedHour: this.rtcSelectedHour,
       rtcSelectedMinutes: this.rtcSelectedMinutes,
     }
@@ -323,7 +323,7 @@ export class SettingsComponent implements OnInit, AfterViewChecked {
   }
 
   estimateDuration(rpd: number): void {
-    const totalSecondsSpentTurning = rpd * this.upload.customDurationInSecondsToCompleteOneRevolution;
+    const totalSecondsSpentTurning = rpd * this.upload.customRevolutionDuration;
     const totalNumberOfRestingPeriods = totalSecondsSpentTurning / this.upload.customWindDuration;
     const totalRestDuration = totalNumberOfRestingPeriods * this.upload.customWindPauseDuration;
 

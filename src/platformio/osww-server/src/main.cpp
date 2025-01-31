@@ -35,11 +35,12 @@
  * If you're using a NeoPixel equipped board, you'll need to change directionalPinA, directionalPinB and ledPin (pin 18 on most, I think) to appropriate GPIOs.
  * Failure to set these pins on NeoPixel boards will result in kernel panics.
  */
-// int durationInSecondsToCompleteOneRevolution = 8;
+
 int directionalPinA = 25;
 int directionalPinB = 26;
 int ledPin = 0;
 int externalButton = 13;
+int resetButton = 12;
 
 // OLED CONFIG
 bool OLED_INVERT_SCREEN = false;
@@ -63,6 +64,7 @@ const char* HOME_ASSISTANT_PASSWORD = "YOUR_HOME_ASSISTANT_LOGIN_PASSWORD";
  */
 String timeURL = "http://worldtimeapi.org/api/ip";
 String settingsFile = "/settings.json";
+unsigned long rtc_offset;
 unsigned long rtc_epoch;
 unsigned long estimatedRoutineFinishEpoch;
 unsigned long previousEpoch;
@@ -81,9 +83,10 @@ struct RUNTIME_VARS
 	String minutes = "00";
 	String winderEnabled = "1";
 	String timerEnabled = "0";
-	String customWindDuration = "";
+	
+	String customWindDuration = "5";
 	String customWindPauseDuration = "";
-	int customDurationInSecondsToCompleteOneRevolution = 8;
+	int customRevolutionDuration = 5;
 };
 
 /*
@@ -133,7 +136,7 @@ String winderooVersion = "3.0.0";
 	HASelect ha_rtcSelectedHour("rtcSelectedHour");
 	HASelect ha_rtcSelectedMinutes("rtcSelectedMinutes");
 	HASensor ha_currentEpoch("currentEpoch");
-	HANumber ha_customDurationInSecondsToCompleteOneRevolution("customDurationInSecondsToCompleteOneRevolution");
+	HANumber ha_customRevolutionDuration("customRevolutionDuration");
 #endif
 
 void drawCentreStringToMemory(const char *buf, int x, int y)
@@ -315,17 +318,6 @@ template <int N> static void drawMultiLineText(const String (&message)[N]) {
 	}
 }
 
-void pauseWindingAndNotify() {
-	int pauseDuration = userDefinedSettings.customWindPauseDuration.toInt();
-	for (int i = 0; i < pauseDuration; i++) {
-		Serial.print("[STATUS] - Remaining seconds: ");
-		Serial.println(pauseDuration - i);
-
-		// Delay for 1000ms (1 second)
-		delay(1000);
-	}
-}
-
 // Home Assistant Helper Functions
 /**
  * @brief Returns the index corresponding to a given direction for Home Assistant.
@@ -403,10 +395,10 @@ unsigned long calculateWindingTime()
 {
 	int tpd = atoi(userDefinedSettings.rotationsPerDay.c_str());
 
-	long totalSecondsSpentTurning = tpd * userDefinedSettings.customDurationInSecondsToCompleteOneRevolution;
+	long totalSecondsSpentTurning = tpd * userDefinedSettings.customRevolutionDuration;
 
 	// We want to rest every userDefinedSettings.customWindDuration (180 is default) minutes for userDefinedSettings.customWindPauseDuration (5 is default) seconds
-	long totalNumberOfRestingPeriods = totalSecondsSpentTurning / userDefinedSettings.customWindDuration.toInt();
+	long totalNumberOfRestingPeriods = (userDefinedSettings.customWindDuration.toInt() == 0) ? 0 : totalSecondsSpentTurning / userDefinedSettings.customWindDuration.toInt();
 	long totalRestDuration = totalNumberOfRestingPeriods * userDefinedSettings.customWindPauseDuration.toInt();
 	long finalRoutineDuration = totalRestDuration + totalSecondsSpentTurning;
 
@@ -449,7 +441,6 @@ void beginWindingRoutine()
 void getTime()
 {
 	http.begin(client, timeURL);
-	http.setTimeout(3500);
 	int httpCode = http.GET();
 
 	if (httpCode > 0)
@@ -457,18 +448,12 @@ void getTime()
 		JsonDocument json;
 		deserializeJson(json, http.getStream());
 		int unixtime = json["unixtime"].as<int>();
-
 		rtc.setTime(unixtime);
 	}
 	else
 	{
-		if (httpCode != -5) {
-			Serial.print("[ERROR] - Failed to get time from Worldtime API, error code: ");
-			Serial.println(httpCode);
-		} else {
-			Serial.print("[WARN] - Failed to get time from Worldtime API, likely due to rate limiting. ");
-			Serial.println("Wait a while to see if it resolves.");
-		}
+		Serial.print("[ERROR] - Failed to get time from Worldtime API, error code: ");
+		Serial.println(httpCode);
 	}
 
 	http.end();
@@ -527,15 +512,15 @@ void loadConfigVarsFromFile(String file_name)
 		result += (char)this_file.read();
 	}
 
-	userDefinedSettings.status = json["savedStatus"].as<String>();																				// Winding || Stopped = 7char
-	userDefinedSettings.rotationsPerDay = json["savedTPD"].as<String>();																		// min = 100 || max = 960
-	userDefinedSettings.hour = json["savedHour"].as<String>();																					// 00
-	userDefinedSettings.minutes = json["savedMinutes"].as<String>();																			// 00
-	userDefinedSettings.timerEnabled = json["savedTimerState"].as<String>();																	// 0 || 1
-	userDefinedSettings.direction = json["savedDirection"].as<String>();																		// CW || CCW || BOTH
-	userDefinedSettings.customWindDuration = json["customWindDuration"].as<String>();															// 180 (in seconds)
-	userDefinedSettings.customWindPauseDuration = json["customWindPauseDuration"].as<String>();													// 15 (in seconds)
-	userDefinedSettings.customDurationInSecondsToCompleteOneRevolution = json["customDurationInSecondsToCompleteOneRevolution"].as<int>();		// min 1 <-> max 16; default 8
+	userDefinedSettings.status = json["savedStatus"].as<String>();						// Winding || Stopped = 7char
+	userDefinedSettings.rotationsPerDay = json["savedTPD"].as<String>();				// min = 100 || max = 960
+	userDefinedSettings.hour = json["savedHour"].as<String>();							// 00
+	userDefinedSettings.minutes = json["savedMinutes"].as<String>();					// 00
+	userDefinedSettings.timerEnabled = json["savedTimerState"].as<String>();			// 0 || 1
+	userDefinedSettings.direction = json["savedDirection"].as<String>();				// CW || CCW || BOTH
+	userDefinedSettings.customWindDuration = json["customWindDuration"].as<String>();	// 180 (in seconds)
+	userDefinedSettings.customWindPauseDuration = json["customWindPauseDuration"].as<String>();	// 15 (in seconds)
+	userDefinedSettings.customRevolutionDuration = json["customRevolutionDuration"].as<int>();	// min 1 <-> max 16; default 8
 
 	this_file.close();
 }
@@ -567,7 +552,7 @@ bool writeConfigVarsToFile(String file_name, const RUNTIME_VARS& userDefinedSett
 	json["savedDirection"] = userDefinedSettings.direction;
 	json["customWindDuration"] = userDefinedSettings.customWindDuration;
 	json["customWindPauseDuration"] = userDefinedSettings.customWindPauseDuration;
-	json["customDurationInSecondsToCompleteOneRevolution"] = userDefinedSettings.customDurationInSecondsToCompleteOneRevolution;
+	json["customRevolutionDuration"] = userDefinedSettings.customRevolutionDuration;
 
 	if (serializeJson(json, this_file) == 0)
 	{
@@ -621,10 +606,13 @@ void startWebserver()
 		json["screenEquipped"] = screenEquipped;
 		json["customWindDuration"] = userDefinedSettings.customWindDuration;
 		json["customWindPauseDuration"] = userDefinedSettings.customWindPauseDuration;
-		json["customDurationInSecondsToCompleteOneRevolution"] = userDefinedSettings.customDurationInSecondsToCompleteOneRevolution;
+		json["customRevolutionDuration"] = userDefinedSettings.customRevolutionDuration;
 		serializeJson(json, *response);
 
 		request->send(response);
+
+		// Update RTC time ref
+		getTime();
 	});
 
 	server.on("/api/timer", HTTP_POST, [](AsyncWebServerRequest *request)
@@ -700,7 +688,7 @@ void startWebserver()
 		if (request->url() == "/api/update")
 		{
 			if (OLED_ENABLED) toggleDrawSavingIcon(true);
-			
+
 			JsonDocument json;
 			DeserializationError error = deserializeJson(json, data);
 			int arraySize = 7;
@@ -728,7 +716,7 @@ void startWebserver()
 			userDefinedSettings.timerEnabled = json["timerEnabled"].as<String>();
 			userDefinedSettings.customWindDuration = json["customWindDuration"].as<String>();
 			userDefinedSettings.customWindPauseDuration = json["customWindPauseDuration"].as<String>();
-			userDefinedSettings.customDurationInSecondsToCompleteOneRevolution = json["customDurationInSecondsToCompleteOneRevolution"];
+			userDefinedSettings.customRevolutionDuration = json["customRevolutionDuration"];
 
 			// RTC values
 			int rtcUpdateHours = json["rtcSelectedHour"].as<int>();
@@ -753,7 +741,7 @@ void startWebserver()
 				// Settings & Customization
 				ha_customWindDuration.setState(static_cast<int>(userDefinedSettings.customWindDuration.toInt()));
 				ha_customWindPauseDuration.setState(static_cast<int>(userDefinedSettings.customWindPauseDuration.toInt()));
-				ha_customDurationInSecondsToCompleteOneRevolution.setState(userDefinedSettings.customDurationInSecondsToCompleteOneRevolution);
+				ha_customRevolutionDuration.setState(userDefinedSettings.customRevolutionDuration);
 			}
 
 
@@ -950,6 +938,13 @@ void awaitWhileListening(int pauseInSeconds)
 		userDefinedSettings.winderEnabled == "1";
 	}
 
+	// get reset button state
+	int resetState = digitalRead(resetButton);
+
+	if (resetState == LOW)
+	{
+		reset = true;
+	}
   }
 }
 
@@ -1017,9 +1012,9 @@ void onOledSwitchCommand(bool state, HASwitch* sender)
 	sender->setState(state);
 }
 
-void onCustomDurationInSecondsToCompleteOneRevolution(HANumeric number, HANumber* sender)
+void onCustomRevolutionDuration(HANumeric number, HANumber* sender)
 {
-	userDefinedSettings.customDurationInSecondsToCompleteOneRevolution = number.toInt16();
+	userDefinedSettings.customRevolutionDuration = number.toInt16();
 
 	bool writeSuccess = writeConfigVarsToFile(settingsFile, userDefinedSettings);
 	if ( !writeSuccess )
@@ -1168,7 +1163,7 @@ void onSelectRtcCustomHoursCommand(int8_t index, HASelect* sender)
 void onSelectHoursCommand(int8_t index, HASelect* sender)
 {
     if (index >= 0 && index <= 23) {
-        userDefinedSettings.hour = index;
+		userDefinedSettings.hour = index;
     } else {
         return; // Exit if index is out of range
     }
@@ -1254,6 +1249,7 @@ void setup()
 	pinMode(directionalPinA, OUTPUT);
 	pinMode(directionalPinB, OUTPUT);
 	pinMode(externalButton, INPUT);
+	pinMode(resetButton, INPUT_PULLUP);
 	ledcSetup(LED.getChannel(), LED.getFrequency(), LED.getResolution());
 	ledcAttachPin(LED_BUILTIN, LED.getChannel());
 
@@ -1409,14 +1405,14 @@ void setup()
 			ha_currentEpoch.setIcon("mdi:clock-time-nine-outline");
 			ha_currentEpoch.setValue(std::to_string(rtc.getEpoch()).c_str());
 
-			ha_customDurationInSecondsToCompleteOneRevolution.setName("Duration to complete a single rotation");
-			ha_customDurationInSecondsToCompleteOneRevolution.setIcon("mdi:arrow-u-down-right");
-			ha_customDurationInSecondsToCompleteOneRevolution.setMin(1);
-			ha_customDurationInSecondsToCompleteOneRevolution.setMax(16);
-			ha_customDurationInSecondsToCompleteOneRevolution.setStep(1);
-			ha_customDurationInSecondsToCompleteOneRevolution.setCurrentState(userDefinedSettings.customDurationInSecondsToCompleteOneRevolution);
-			ha_customDurationInSecondsToCompleteOneRevolution.setOptimistic(true);
-			ha_customDurationInSecondsToCompleteOneRevolution.onCommand(onCustomDurationInSecondsToCompleteOneRevolution);
+			ha_customRevolutionDuration.setName("Duration to complete a single rotation");
+			ha_customRevolutionDuration.setIcon("mdi:arrow-u-down-right");
+			ha_customRevolutionDuration.setMin(1);
+			ha_customRevolutionDuration.setMax(16);
+			ha_customRevolutionDuration.setStep(1);
+			ha_customRevolutionDuration.setCurrentState(userDefinedSettings.customRevolutionDuration);
+			ha_customRevolutionDuration.setOptimistic(true);
+			ha_customRevolutionDuration.onCommand(onCustomRevolutionDuration);
 
 			mqtt.onConnected(mqttOnConnected);
 			mqtt.onDisconnected(mqttOnDisconnected);
@@ -1515,66 +1511,45 @@ void loop()
 	{
 		unsigned long currentTime = rtc.getEpoch();
 
-		if (rtc.getEpoch() < estimatedRoutineFinishEpoch)
+		// turn motor in direction
+		int r = rand() % 100;
+
+		if (r <= 75)
 		{
-
-			// turn motor in direction
-			motor.determineMotorDirectionAndBegin();
-			int r = rand() % 100;
-
-			if (r <= 25)
+			if ((currentTime - previousEpoch) > userDefinedSettings.customWindDuration.toInt())
 			{
-				if ((strcmp(userDefinedSettings.direction.c_str(), "BOTH") == 0) && (rtc.getEpoch() - previousEpoch) > userDefinedSettings.customWindDuration.toInt())
+				if((currentTime - previousEpoch) > 
+					userDefinedSettings.customWindDuration.toInt() + userDefinedSettings.customWindPauseDuration.toInt())
 				{
-					motor.stop();
-					Serial.print("[STATUS] - Pause for duration: ");
-					Serial.println(userDefinedSettings.customWindPauseDuration);
-
-					drawNotification("Cycle Pause");
-					pauseWindingAndNotify();
-
-					previousEpoch = rtc.getEpoch();
-
-					int currentDirection = motor.getMotorDirection();
-					motor.setMotorDirection(!currentDirection);
-					Serial.println("[STATUS] - Motor changing direction, mode: " + userDefinedSettings.direction);
-					
-					drawNotification("Winding");
+					previousEpoch = currentTime;
+					if(strcmp(userDefinedSettings.direction.c_str(), "BOTH") == 0)
+					{
+						int currentDirection = motor.getMotorDirection();
+						motor.setMotorDirection(!currentDirection);
+						Serial.println("[STATUS] - Motor changing direction, mode: " + userDefinedSettings.direction);
+					}
 					motor.determineMotorDirectionAndBegin();
 				}
-
-				if ((rtc.getEpoch() - previousEpoch) > userDefinedSettings.customWindDuration.toInt())
+				else
 				{
 					motor.stop();
-					Serial.print("[STATUS] - Pause for duration: ");
-					Serial.println(userDefinedSettings.customWindPauseDuration);
-					
-					drawNotification("Cycle Pause");
-					pauseWindingAndNotify();
-					drawNotification("Winding");
-					
-					previousEpoch = rtc.getEpoch();
+					Serial.println("[STATUS] - Pause");
 				}
 			}
-		}
-		else
-		{
-			// Routine has finished
-			userDefinedSettings.status = "Stopped";
-			routineRunning = false;
-			motor.stop();
-			if (OLED_ENABLED && !screenSleep)
+			else
 			{
-				drawNotification("Winding Complete");
-				if (HOME_ASSISTANT_ENABLED) ha_activityState.setValue("Winding Complete");
+				motor.determineMotorDirectionAndBegin();
 			}
-
-			bool writeSuccess = writeConfigVarsToFile(settingsFile, userDefinedSettings);
-			if ( !writeSuccess )
-			{
-				Serial.println("[ERROR] - Failed to write updated configuration to file");
-			}
+			Serial.println(currentTime);
+			Serial.println(previousEpoch);
 		}
+	}
+	else
+	{
+		// Routine has finished
+		userDefinedSettings.status = "Stopped";
+		routineRunning = false;
+		motor.stop();
 	}
 
 	// non-blocking button listener
@@ -1597,9 +1572,7 @@ void loop()
 		// This mitigates de-sync between HA and the web gui.
 		ha_powerSwitch.setState(userDefinedSettings.winderEnabled.toInt());
 		ha_activityState.setValue(userDefinedSettings.status.c_str());
-		ha_currentEpoch.setValue(std::to_string(rtc.getEpoch()).c_str());
 	}
 
 	wm.process();
-
 }

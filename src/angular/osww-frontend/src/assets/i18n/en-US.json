@@ -37,7 +37,7 @@
         "PROGRESS": "Cycle Progress",
         "SCREEN": "OLED Screen",
         "CUSTOMIZE": "Settings & Customization",
-        "ROTATION_DURATION_TIME": "Time to rotate",
+        "ROTATION_DURATION_TIME": "Time to rotate before pause",
         "ROTATION_PAUSE_TIME": "Time to pause",
         "SECONDS": "seconds",
         "INTERNAL_CLOCK": "Internal Clock",

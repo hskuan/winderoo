@@ -14,7 +14,7 @@ export interface Update {
   screenSleep: boolean;
   customWindDuration: number;
   customWindPauseDuration: number;
-  customDurationInSecondsToCompleteOneRevolution: number;
+  customRevolutionDuration: number;
   rtcSelectedHour: number;
   rtcSelectedMinutes: number;
 }
@@ -36,7 +36,7 @@ export interface Status {
   screenEquipped: boolean;
   customWindDuration: number;
   customWindPauseDuration: number;
-  customDurationInSecondsToCompleteOneRevolution: number;
+  customRevolutionDuration: number;
 }
 
 export interface WorldTimeAPI {
