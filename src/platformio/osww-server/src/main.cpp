@@ -1514,7 +1514,7 @@ void loop()
 		// turn motor in direction
 		int r = rand() % 100;
 
-		if (r <= 75)
+		if (r <= 99)
 		{
 			if ((currentTime - previousEpoch) > userDefinedSettings.customWindDuration.toInt())
 			{
