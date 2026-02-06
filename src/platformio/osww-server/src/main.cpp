@@ -5,6 +5,7 @@
 #include <HTTPClient.h>
 #include <ESPmDNS.h>
 #include <ESP32Time.h>
+#include <time.h>
 
 #ifdef OLED_ENABLED
 	#include <SPI.h>
@@ -62,13 +63,15 @@ const char* HOME_ASSISTANT_PASSWORD = "YOUR_HOME_ASSISTANT_LOGIN_PASSWORD";
 /*
  * DO NOT CHANGE THESE VARIABLES!
  */
-String timeURL = "http://worldtimeapi.org/api/ip";
+const char * timeURL = "pool.ntp.org";
 String settingsFile = "/settings.json";
 unsigned long rtc_offset;
 unsigned long rtc_epoch;
 unsigned long estimatedRoutineFinishEpoch;
 unsigned long previousEpoch;
 unsigned long startTimeEpoch;
+const long  gmtOffset_sec = 28800;
+const int   daylightOffset_sec = 0;
 bool reset = false;
 bool routineRunning = false;
 bool configPortalRunning = false;
@@ -440,23 +443,15 @@ void beginWindingRoutine()
  */
 void getTime()
 {
-	http.begin(client, timeURL);
-	int httpCode = http.GET();
-
-	if (httpCode > 0)
-	{
-		JsonDocument json;
-		deserializeJson(json, http.getStream());
-		int unixtime = json["unixtime"].as<int>();
-		rtc.setTime(unixtime);
+	struct tm timeinfo;
+	if(!getLocalTime(&timeinfo)){
+		Serial.println("[ERROR] - Failed to obtain time");
 	}
 	else
 	{
-		Serial.print("[ERROR] - Failed to get time from Worldtime API, error code: ");
-		Serial.println(httpCode);
+		Serial.println(&timeinfo, "%A, %B %d %Y %H:%M:%S");
+		rtc.setTimeStruct(timeinfo);
 	}
-
-	http.end();
 }
 
 /**
@@ -922,9 +917,9 @@ void awaitWhileListening(int pauseInSeconds)
     // get physical button state
     int buttonState = digitalRead(externalButton);
 
-	if (buttonState == HIGH)
+	if (buttonState == LOW)
 	{
-		if (userDefinedSettings.winderEnabled == "0")
+		if (userDefinedSettings.winderEnabled == "1")
 		{
 			motor.stop();
 			routineRunning = false;
@@ -1248,7 +1243,7 @@ void setup()
 	// Prepare pins
 	pinMode(directionalPinA, OUTPUT);
 	pinMode(directionalPinB, OUTPUT);
-	pinMode(externalButton, INPUT);
+	pinMode(externalButton, INPUT_PULLUP);
 	pinMode(resetButton, INPUT_PULLUP);
 	ledcSetup(LED.getChannel(), LED.getFrequency(), LED.getResolution());
 	ledcAttachPin(LED_BUILTIN, LED.getChannel());
@@ -1458,6 +1453,8 @@ void setup()
 		String setupNetworkMessage[3] = {"Connect to", "\"Winderoo Setup\"", "wifi to begin"};
 		drawMultiLineText(setupNetworkMessage);
 	};
+
+	configTime(gmtOffset_sec, daylightOffset_sec, timeURL);
 }
 
 void loop()
@@ -1511,38 +1508,33 @@ void loop()
 	{
 		unsigned long currentTime = rtc.getEpoch();
 
-		// turn motor in direction
-		int r = rand() % 100;
-
-		if (r <= 99)
+		if ((currentTime - previousEpoch) > userDefinedSettings.customWindDuration.toInt())
 		{
-			if ((currentTime - previousEpoch) > userDefinedSettings.customWindDuration.toInt())
+			if((currentTime - previousEpoch) > 
+				userDefinedSettings.customWindDuration.toInt() + userDefinedSettings.customWindPauseDuration.toInt())
 			{
-				if((currentTime - previousEpoch) > 
-					userDefinedSettings.customWindDuration.toInt() + userDefinedSettings.customWindPauseDuration.toInt())
+				previousEpoch = currentTime;
+				if(strcmp(userDefinedSettings.direction.c_str(), "BOTH") == 0)
 				{
-					previousEpoch = currentTime;
-					if(strcmp(userDefinedSettings.direction.c_str(), "BOTH") == 0)
-					{
-						int currentDirection = motor.getMotorDirection();
-						motor.setMotorDirection(!currentDirection);
-						Serial.println("[STATUS] - Motor changing direction, mode: " + userDefinedSettings.direction);
-					}
-					motor.determineMotorDirectionAndBegin();
+					int currentDirection = motor.getMotorDirection();
+					motor.setMotorDirection(!currentDirection);
+					Serial.println("[STATUS] - Motor changing direction, mode: " + userDefinedSettings.direction);
 				}
-				else
-				{
-					motor.stop();
-					Serial.println("[STATUS] - Pause");
-				}
+				motor.determineMotorDirectionAndBegin();
 			}
 			else
 			{
-				motor.determineMotorDirectionAndBegin();
+				motor.stop();
+				Serial.println("[STATUS] - Pause");
 			}
-			Serial.println(currentTime);
-			Serial.println(previousEpoch);
 		}
+		else
+		{
+			motor.determineMotorDirectionAndBegin();
+		}
+		Serial.println(currentTime);
+		Serial.println(previousEpoch);
+	
 	}
 	else
 	{
