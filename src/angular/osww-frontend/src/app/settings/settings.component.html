@@ -204,6 +204,27 @@
                     <input matSliderThumb [(ngModel)]="this.upload.customRevolutionDuration">
                 </mat-slider>
             </div>
+
+            <div class="individual-setting">
+                <div>
+                    {{ "SETTINGS.CONTINUOUS_MODE" | translate }}
+                </div>
+                <div class="individual-explainer-text">
+                    {{ "SETTINGS.CONTINUOUS_MODE_BLURB" | translate }}
+                </div>
+                <div style="display: flex; justify-content: center;">
+                    <mat-slide-toggle [(ngModel)]="this.upload.continuousMode" (ngModelChange)="updateContinuousMode($event)">
+                        <span *ngIf="this.upload.continuousMode; else elseBlock">
+                            {{ "SETTINGS.ENABLED" | translate | uppercase }}
+                        </span>
+                        <ng-template #elseBlock>
+                            <span>
+                            {{ "SETTINGS.DISABLED" | translate | uppercase }}
+                        </span>
+                    </ng-template>
+                    </mat-slide-toggle>
+                </div>
+            </div>
             
             <div class="individual-setting">
                 <div>

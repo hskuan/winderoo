@@ -17,6 +17,7 @@ export interface Update {
   customRevolutionDuration: number;
   rtcSelectedHour: number;
   rtcSelectedMinutes: number;
+  continuousMode: string;
 }
 
 export interface Status {
@@ -37,6 +38,7 @@ export interface Status {
   customWindDuration: number;
   customWindPauseDuration: number;
   customRevolutionDuration: number;
+  continuousMode: string;
 }
 
 export interface WorldTimeAPI {

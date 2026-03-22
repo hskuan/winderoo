@@ -70,6 +70,8 @@ unsigned long rtc_epoch;
 unsigned long estimatedRoutineFinishEpoch;
 unsigned long previousEpoch;
 unsigned long startTimeEpoch;
+unsigned long windingStartMillis = 0;  // Reliable timer using millis()
+unsigned long lastCycleChangeMillis = 0;  // Track when last wind/pause change occurred
 const long  gmtOffset_sec = 28800;
 const int   daylightOffset_sec = 0;
 bool reset = false;
@@ -77,6 +79,7 @@ bool routineRunning = false;
 bool configPortalRunning = false;
 bool screenSleep = false;
 bool screenEquipped = OLED_ENABLED;
+static unsigned long lastDebug = 0;
 struct RUNTIME_VARS
 {
 	String status = "";
@@ -86,6 +89,7 @@ struct RUNTIME_VARS
 	String minutes = "00";
 	String winderEnabled = "1";
 	String timerEnabled = "0";
+	String continuousMode = "0";  // 0 = use rotationsPerDay, 1 = continuous indefinite winding
 	
 	String customWindDuration = "5";
 	String customWindPauseDuration = "";
@@ -141,6 +145,25 @@ String winderooVersion = "3.0.0";
 	HASensor ha_currentEpoch("currentEpoch");
 	HANumber ha_customRevolutionDuration("customRevolutionDuration");
 #endif
+
+void WiFiEvent(WiFiEvent_t event)
+{
+    switch(event)
+    {
+        case ARDUINO_EVENT_WIFI_STA_GOT_IP:
+            Serial.println("[WiFi] Connected");
+            Serial.println(WiFi.localIP());
+            break;
+
+        case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
+            Serial.println("[WiFi] Lost connection");
+            WiFi.reconnect();
+            break;
+
+        default:
+            break;
+    }
+}
 
 void drawCentreStringToMemory(const char *buf, int x, int y)
 {
@@ -423,6 +446,8 @@ void beginWindingRoutine()
 	previousEpoch = startTimeEpoch;
 	routineRunning = true;
 	userDefinedSettings.status = "Winding";
+	windingStartMillis = millis();  // Start tracking elapsed time
+	lastCycleChangeMillis = windingStartMillis;  // Initialize cycle change tracker
 	Serial.println("[STATUS] - Begin winding routine");
 
 	unsigned long finishTime = calculateWindingTime();
@@ -516,8 +541,7 @@ void loadConfigVarsFromFile(String file_name)
 	userDefinedSettings.customWindDuration = json["customWindDuration"].as<String>();	// 180 (in seconds)
 	userDefinedSettings.customWindPauseDuration = json["customWindPauseDuration"].as<String>();	// 15 (in seconds)
 	userDefinedSettings.customRevolutionDuration = json["customRevolutionDuration"].as<int>();	// min 1 <-> max 16; default 8
-
-	this_file.close();
+	userDefinedSettings.continuousMode = json["continuousMode"].as<String>();			// 0 = use TPD, 1 = indefinite
 }
 
 /**
@@ -548,6 +572,7 @@ bool writeConfigVarsToFile(String file_name, const RUNTIME_VARS& userDefinedSett
 	json["customWindDuration"] = userDefinedSettings.customWindDuration;
 	json["customWindPauseDuration"] = userDefinedSettings.customWindPauseDuration;
 	json["customRevolutionDuration"] = userDefinedSettings.customRevolutionDuration;
+	json["continuousMode"] = userDefinedSettings.continuousMode;
 
 	if (serializeJson(json, this_file) == 0)
 	{
@@ -602,6 +627,7 @@ void startWebserver()
 		json["customWindDuration"] = userDefinedSettings.customWindDuration;
 		json["customWindPauseDuration"] = userDefinedSettings.customWindPauseDuration;
 		json["customRevolutionDuration"] = userDefinedSettings.customRevolutionDuration;
+		json["continuousMode"] = userDefinedSettings.continuousMode;
 		serializeJson(json, *response);
 
 		request->send(response);
@@ -686,8 +712,8 @@ void startWebserver()
 
 			JsonDocument json;
 			DeserializationError error = deserializeJson(json, data);
-			int arraySize = 7;
-			String requiredKeys[arraySize] = {"rotationDirection", "tpd", "action", "hour", "minutes", "timerEnabled", "screenSleep"};
+			int arraySize = 8;
+			String requiredKeys[arraySize] = {"rotationDirection", "tpd", "action", "hour", "minutes", "timerEnabled", "screenSleep", "continuousMode"};
 
 			if (error)
 			{
@@ -712,6 +738,7 @@ void startWebserver()
 			userDefinedSettings.customWindDuration = json["customWindDuration"].as<String>();
 			userDefinedSettings.customWindPauseDuration = json["customWindPauseDuration"].as<String>();
 			userDefinedSettings.customRevolutionDuration = json["customRevolutionDuration"];
+			userDefinedSettings.continuousMode = json["continuousMode"].as<String>();
 
 			// RTC values
 			int rtcUpdateHours = json["rtcSelectedHour"].as<int>();
@@ -757,7 +784,8 @@ void startWebserver()
 					motor.setMotorDirection(0);
 				}
 
-				Serial.println("[STATUS] - direction set: " + userDefinedSettings.direction);
+				Serial.print("[STATUS] - direction set: ");
+				Serial.println(userDefinedSettings.direction);
 			}
 			else
 			{
@@ -930,7 +958,7 @@ void awaitWhileListening(int pauseInSeconds)
 	}
 	else
 	{
-		userDefinedSettings.winderEnabled == "1";
+		userDefinedSettings.winderEnabled = "1";
 	}
 
 	// get reset button state
@@ -1256,15 +1284,16 @@ void setup()
 	wm.setSaveConfigCallback(saveWifiCallback);
 	wm.setSaveParamsCallback(saveParamsCallback);
 
-	userDefinedSettings.winderEnabled = true;
+	userDefinedSettings.winderEnabled = "1";
+
+	WiFi.onEvent(WiFiEvent);
 
 	if(OLED_ENABLED)
 	{
-		display.begin(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 		if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C))
 		{
 			Serial.println(F("SSD1306 allocation failed"));
-			for(;;); // Don't proceed, loop forever
+			for(;;);
 		}
 		drawStaticGUI();
 
@@ -1293,8 +1322,11 @@ void setup()
 			Serial.println("[STATUS] - Failed to start mDNS");
 			drawNotification("Failed to start mDNS");
 		}
-		MDNS.addService("_winderoo", "_tcp", 80);
-		Serial.println("[STATUS] - mDNS started");
+		else
+		{
+			MDNS.addService("_http", "_tcp", 80);
+			Serial.println("[STATUS] - mDNS started (http._tcp)");
+		}
 
 		// Configure Home Assistant
 		if (HOME_ASSISTANT_ENABLED) 
@@ -1506,41 +1538,76 @@ void loop()
 
 	if (routineRunning)
 	{
-		unsigned long currentTime = rtc.getEpoch();
-
-		if ((currentTime - previousEpoch) > userDefinedSettings.customWindDuration.toInt())
+		unsigned long elapsedMillis = millis() - windingStartMillis;  // Use reliable elapsed time
+		unsigned long windDurationMs = userDefinedSettings.customWindDuration.toInt() * 1000;  // Convert to ms
+		unsigned long pauseDurationMs = userDefinedSettings.customWindPauseDuration.toInt() * 1000;  // Convert to ms
+		unsigned long cycleDurationMs = windDurationMs + pauseDurationMs;  // Full cycle time
+		unsigned long elapsedInCycleMs = elapsedMillis % cycleDurationMs;  // Where we are in current cycle
+		
+		// Calculate total routine duration in milliseconds
+		int tpd = atoi(userDefinedSettings.rotationsPerDay.c_str());
+		unsigned long totalSecondsNeeded = (tpd * userDefinedSettings.customRevolutionDuration) + 
+										   ((tpd * userDefinedSettings.customRevolutionDuration) / userDefinedSettings.customWindDuration.toInt() * userDefinedSettings.customWindPauseDuration.toInt());
+		unsigned long totalMillisNeeded = totalSecondsNeeded * 1000;
+		
+		// Check if routine should finish (skip if continuousMode is enabled)
+		if (userDefinedSettings.continuousMode != "1" && elapsedMillis >= totalMillisNeeded)
 		{
-			if((currentTime - previousEpoch) > 
-				userDefinedSettings.customWindDuration.toInt() + userDefinedSettings.customWindPauseDuration.toInt())
+			userDefinedSettings.status = "Stopped";
+			routineRunning = false;
+			motor.stop();
+			Serial.println("[STATUS] - Winding routine complete");
+			if (HOME_ASSISTANT_ENABLED) ha_activityState.setValue("Stopped");
+		}
+		else
+		{
+			// Track which cycle we're in for direction switching
+			static unsigned long lastToggleCycle = -1;
+			unsigned long currentCycle = elapsedMillis / cycleDurationMs;
+			
+			// Still running - check wind vs pause state
+			if (elapsedInCycleMs < windDurationMs)
 			{
-				previousEpoch = currentTime;
-				if(strcmp(userDefinedSettings.direction.c_str(), "BOTH") == 0)
+				// Winding phase
+				userDefinedSettings.status = "Winding";
+				
+				// Handle direction switching at cycle boundaries (BOTH mode only)
+				// Toggle only at the start of wind phase, skip first cycle
+				if (currentCycle != lastToggleCycle && strcmp(userDefinedSettings.direction.c_str(), "BOTH") == 0 && currentCycle > 0)
 				{
+					motor.stop();
+					delay(250);
 					int currentDirection = motor.getMotorDirection();
 					motor.setMotorDirection(!currentDirection);
-					Serial.println("[STATUS] - Motor changing direction, mode: " + userDefinedSettings.direction);
+					Serial.println("[STATUS] - Motor direction toggled for BOTH mode");
+					lastToggleCycle = currentCycle;
 				}
+				
 				motor.determineMotorDirectionAndBegin();
 			}
 			else
 			{
+				// Pause phase
+				userDefinedSettings.status = "Paused";
 				motor.stop();
-				Serial.println("[STATUS] - Pause");
 			}
 		}
-		else
+		
+
+		if (millis() - lastDebug > 5000)
 		{
-			motor.determineMotorDirectionAndBegin();
+			lastDebug = millis();
+
+			Serial.print("[DEBUG] - Elapsed: ");
+			Serial.print(elapsedMillis / 1000);
+			Serial.print("s / ");
+			Serial.print(totalMillisNeeded / 1000);
+			Serial.println("s");
 		}
-		Serial.println(currentTime);
-		Serial.println(previousEpoch);
-	
 	}
 	else
 	{
-		// Routine has finished
-		userDefinedSettings.status = "Stopped";
-		routineRunning = false;
+		// Routine stopped - ensure everything is off
 		motor.stop();
 	}
 

@@ -71,7 +71,8 @@ export class SettingsComponent implements OnInit, AfterViewChecked {
     screenSleep: false,
     customWindDuration: 0,
     customWindPauseDuration: 0,
-    customRevolutionDuration: 0
+    customRevolutionDuration: 0,
+    continuousMode: false
   }
 
   selectedHour: any;
@@ -144,6 +145,8 @@ export class SettingsComponent implements OnInit, AfterViewChecked {
       this.screenEquipped = data.screenEquipped;
       this.winderooInternalRTC = data.currentTimeEpoch;
       this.upload.customRevolutionDuration = data.customRevolutionDuration;
+      // convert string flag from API into boolean for the toggle
+      this.upload.continuousMode = (data.continuousMode === '1');
 
       if (data.customWindDuration) {
         this.upload.customWindDuration = data.customWindDuration;
@@ -294,6 +297,7 @@ export class SettingsComponent implements OnInit, AfterViewChecked {
       customRevolutionDuration: this.upload.customRevolutionDuration,
       rtcSelectedHour: this.rtcSelectedHour,
       rtcSelectedMinutes: this.rtcSelectedMinutes,
+      continuousMode: this.upload.continuousMode ? '1' : '0'
     }
 
     this.apiService.updateState(body).subscribe((response) => {
@@ -377,6 +381,11 @@ export class SettingsComponent implements OnInit, AfterViewChecked {
 
   updateScreenSleepState($state: boolean) {
     this.upload.screenSleep = $state;
+    this.uploadSettings();
+  };
+
+  updateContinuousMode($state: boolean) {
+    this.upload.continuousMode = $state;
     this.uploadSettings();
   };
 

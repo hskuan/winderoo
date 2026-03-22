@@ -44,6 +44,8 @@
         "INTERNAL_CLOCK_BLURB": "Winderoo possui um relógio interno (RTC), que é ajustado automaticamente durante a inicialização.",
         "INTERNAL_CLOCK_BLURB_2": "Se isso estiver incorreto, por favor, atualize o relógio abaixo.",
         "LOADING": "Carregando, por favor aguarde...",
-        "SINGLE_ROTATION_TIMING": "Hora de completar uma única rotação"
+        "SINGLE_ROTATION_TIMING": "Hora de completar uma única rotação",
+        "CONTINUOUS_MODE": "Modo Contínuo",
+        "CONTINUOUS_MODE_BLURB": "Quando ativado, o Winderoo continuará a rodar indefinidamente em vez de parar após as rotações configuradas por dia."
     }
 }
